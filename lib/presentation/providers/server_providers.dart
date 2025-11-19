@@ -4,6 +4,7 @@ import '../../core/di/injection.dart';
 import '../../domain/entities/server_entity.dart';
 import '../../domain/repositories/server_repository.dart';
 import '../../domain/repositories/content_repository.dart';
+import 'content_providers.dart';
 
 final serverRepositoryProvider = Provider<ServerRepository>((ref) {
   try {
@@ -83,4 +84,93 @@ final testServerProvider =
     StateNotifierProvider<TestServerNotifier, AsyncValue<bool>>((ref) {
   return TestServerNotifier(ref.watch(serverRepositoryProvider));
 });
+
+// Provider para testar todos os servidores
+class TestAllServersNotifier extends StateNotifier<AsyncValue<Map<int, bool>>> {
+  final ServerRepository _repository;
+
+  TestAllServersNotifier(this._repository)
+      : super(const AsyncValue.data({}));
+
+  Future<void> testAllServers(List<ServerEntity> servers) async {
+    state = const AsyncValue.loading();
+    final results = <int, bool>{};
+
+    try {
+      // Processar um servidor por vez para evitar travar o aparelho
+      for (final server in servers) {
+        if (server.id == null) continue;
+
+        try {
+          final result = await _repository.testServer(server);
+          results[server.id!] = result;
+          
+          // Pequeno delay entre testes para não sobrecarregar
+          await Future.delayed(const Duration(milliseconds: 500));
+        } catch (e) {
+          debugPrint('Erro ao testar servidor ${server.id}: $e');
+          results[server.id!] = false;
+        }
+      }
+
+      state = AsyncValue.data(results);
+    } catch (e, stackTrace) {
+      state = AsyncValue.error(e, stackTrace);
+    }
+  }
+}
+
+final testAllServersProvider =
+    StateNotifierProvider<TestAllServersNotifier, AsyncValue<Map<int, bool>>>(
+        (ref) {
+      return TestAllServersNotifier(ref.watch(serverRepositoryProvider));
+    });
+
+// Provider para sincronizar todos os servidores
+class SyncAllServersNotifier extends StateNotifier<AsyncValue<Map<int, bool>>> {
+  final ContentRepository _contentRepository;
+  final Ref _ref;
+
+  SyncAllServersNotifier(this._contentRepository, this._ref)
+      : super(const AsyncValue.data({}));
+
+  Future<void> syncAllServers(List<ServerEntity> servers) async {
+    state = const AsyncValue.loading();
+    final results = <int, bool>{};
+
+    try {
+      // Processar um servidor por vez para evitar travar o aparelho
+      for (final server in servers) {
+        if (server.id == null) continue;
+
+        try {
+          await _contentRepository.syncServer(server.id!);
+          results[server.id!] = true;
+          
+          // Invalidar stats do servidor sincronizado imediatamente
+          _ref.invalidate(serverStatsProvider(server.id!));
+          
+          // Pequeno delay entre sincronizações para não sobrecarregar
+          await Future.delayed(const Duration(milliseconds: 500));
+        } catch (e) {
+          debugPrint('Erro ao sincronizar servidor ${server.id}: $e');
+          results[server.id!] = false;
+        }
+      }
+
+      // Invalidar lista de servidores após todas as sincronizações
+      _ref.invalidate(serverListProvider);
+
+      state = AsyncValue.data(results);
+    } catch (e, stackTrace) {
+      state = AsyncValue.error(e, stackTrace);
+    }
+  }
+}
+
+final syncAllServersProvider =
+    StateNotifierProvider<SyncAllServersNotifier, AsyncValue<Map<int, bool>>>(
+        (ref) {
+      return SyncAllServersNotifier(getIt<ContentRepository>(), ref);
+    });
 
